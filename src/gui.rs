@@ -7,6 +7,7 @@ use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
 	sync::{Arc, Mutex},
+	time::Duration,
 };
 
 use eframe::egui::{
@@ -633,7 +634,28 @@ impl eframe::App for P2PGui {
 				});
 		}
 
-		if !self.downloads.is_empty() {}
+		if !self.downloads.is_empty() {
+			Window::new("Downloads")
+				.collapsible(false)
+				.resizable(true)
+				.default_size([300.0, 200.0])
+				.min_size([100.0, 120.0])
+				.show(ctx, |ui| {
+					for handle in &self.downloads {
+						let prog = handle.lock().unwrap();
+						if prog.total_bytes > 0 {
+							ui.add(
+								egui::ProgressBar::new(
+									prog.bytes_done as f32 / prog.total_bytes as f32,
+								)
+								.show_percentage(),
+							);
+						}
+					}
+				});
+			// egui only redraws on input, so keep redrawing while downloads are shown so the bars move
+			ctx.request_repaint_after(Duration::from_millis(100));
+		}
 	}
 
 
