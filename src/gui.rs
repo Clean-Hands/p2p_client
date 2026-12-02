@@ -6,6 +6,7 @@
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
+	sync::{Arc, Mutex},
 };
 
 use eframe::egui::{
@@ -50,6 +51,7 @@ pub struct P2PGui {
 	catalog_width:     usize,
 	catalog_edit_mode: bool,
 	new_catalog:       HashMap<String, listener::FileInfo>,
+	downloads:         Vec<requester::ProgressHandle>,
 }
 
 
@@ -159,6 +161,12 @@ impl P2PGui {
 									.button(RichText::new(&self.file_options[i].0).monospace())
 									.double_clicked()
 								{
+									let file_path = PathBuf::from(&self.save_path);
+									// Set up front-end download progress data pipe
+									let dl_prog_handle: requester::ProgressHandle =
+										Arc::new(Mutex::new(requester::DownloadProgress::new()));
+									self.downloads
+										.push(Arc::clone(&dl_prog_handle));
 									// Safe to unwrap here since we check in update() that runtime exists
 									self.runtime
 										.as_ref()
@@ -166,7 +174,8 @@ impl P2PGui {
 										.spawn(requester::request_file(
 											self.peer.to_owned(),
 											self.file_options[i].1.to_owned(),
-											PathBuf::from(&self.save_path),
+											file_path,
+											Some(dl_prog_handle),
 										));
 								}
 							}
@@ -312,6 +321,7 @@ impl P2PGui {
 			catalog_width:     500,
 			catalog_edit_mode: false,
 			new_catalog:       HashMap::new(),
+			downloads:         vec![],
 		}
 	}
 }
@@ -622,6 +632,8 @@ impl eframe::App for P2PGui {
 					});
 				});
 		}
+
+		if !self.downloads.is_empty() {}
 	}
 
 
