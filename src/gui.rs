@@ -99,6 +99,8 @@ impl P2PGui {
 									.rev()
 									.collect::<Vec<&str>>()
 							})
+							// skip non-table lines such as "Peer's catalog is empty." that would panic split_off(2)
+							.filter(|parts| parts.len() > 2)
 							.collect();
 
 						self.file_options = vec![];
