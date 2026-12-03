@@ -641,17 +641,63 @@ impl eframe::App for P2PGui {
 				.default_size([300.0, 200.0])
 				.min_size([100.0, 120.0])
 				.show(ctx, |ui| {
-					for handle in &self.downloads {
+					self.downloads.retain(|handle| {
 						let prog = handle.lock().unwrap();
-						if prog.total_bytes > 0 {
-							ui.add(
-								egui::ProgressBar::new(
-									prog.bytes_done as f32 / prog.total_bytes as f32,
-								)
-								.show_percentage(),
-							);
-						}
-					}
+						
+						// total_bytes is 0 until the file size arrives, and 0/0 would be NaN
+						let progress = if prog.total_bytes > 0 {
+							prog.bytes_done as f32 / prog.total_bytes as f32
+						} else {
+							0.0
+						};
+
+						ui.add(
+							egui::ProgressBar::new(progress)
+								.text(prog.file_name.clone())
+								.corner_radius(4),
+						);
+
+						// TODO: allow premature download cancelation
+						let finished = match &prog.status {
+							requester::DownloadStatus::Connecting => {
+								ui.label("Connecting...");
+								false
+							},
+							requester::DownloadStatus::Downloading => {
+								ui.horizontal(|ui| {
+									ui.label(format!(
+										"{}/{}",
+										Size::from_bytes(prog.bytes_done),
+										Size::from_bytes(prog.total_bytes),
+									));
+									ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+										ui.label(format!(
+											"{}/s",
+											Size::from_bytes(prog.bytes_per_sec)
+										));
+									});
+								});
+								false
+							},
+							requester::DownloadStatus::Verifying => {
+								ui.label("Verifying file hash...");
+								false
+							},
+							requester::DownloadStatus::Done => {
+								ui.label("Done!");
+								true
+							},
+							requester::DownloadStatus::Failed(e) => {
+								ui.label(format!("Failed: {e}"));
+								true
+							},
+						};
+
+						// keep the row unless it has finished and its Dismiss button was clicked
+						let dismissed = finished && ui.button("Dismiss").clicked();
+						ui.separator();
+						!dismissed
+					});
 				});
 			// egui only redraws on input, so keep redrawing while downloads are shown so the bars move
 			ctx.request_repaint_after(Duration::from_millis(100));
