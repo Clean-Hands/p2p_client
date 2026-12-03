@@ -645,10 +645,10 @@ fn save_incoming_file(
 			Err(e) => return Err(format!("Unable to decode packet: {e}")),
 		};
 
-		let data_bytes_delta: u64 = received_packet
-			.data_length
-			.try_into()
-			.unwrap();
+		// instead of reading the data_length variable from the packet (which includes the 2 non-file data bytes),
+		// get the actual length of the received data so the displayed metric and the actual data written to the
+		// file cannot differ, also preventing overcounting of the 2 packet length bytes
+		let data_bytes_delta = received_packet.data.len() as u64;
 		curr_bytes_read += data_bytes_delta;
 		if let Err(e) = file.write_all(&received_packet.data) {
 			return Err(format!("Failed to write byte to file: {e}"));
