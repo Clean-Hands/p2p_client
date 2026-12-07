@@ -639,7 +639,7 @@ impl eframe::App for P2PGui {
 				.collapsible(false)
 				.resizable(true)
 				.default_size([300.0, 200.0])
-				.min_size([100.0, 120.0])
+				.min_size([200.0, 120.0])
 				.show(ctx, |ui| {
 					self.downloads.retain(|handle| {
 						let prog = handle.lock().unwrap();
