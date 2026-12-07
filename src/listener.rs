@@ -22,6 +22,7 @@ use hex;
 use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
 use serde_json;
+use sha2::{Digest, Sha256};
 use size::Size;
 use tokio::runtime::Runtime;
 use x25519_dalek::{EphemeralSecret, PublicKey};
@@ -135,12 +136,18 @@ fn compute_hash(file_path: &PathBuf) -> Result<String, String> {
 	// for large files (> ~100 MB) hashing can take a significant amount of time
 	println!("Computing file hash...");
 
-	// get hash of file
-	let file_bytes = match file_rw::read_file_bytes(&file_path) {
-		Ok(b) => b,
-		Err(e) => return Err(e),
+	let mut file = match File::open(file_path) {
+		Ok(f) => f,
+		Err(e) => return Err(format!("Failed to open file for hashing: {e}")),
 	};
-	let file_hash = packet::compute_sha256_hash(&file_bytes);
+
+	// stream the file through the hasher instead of loading it all into memory
+	let mut hasher = Sha256::new();
+	if let Err(e) = std::io::copy(&mut file, &mut hasher) {
+		return Err(format!("Failed to read file for hashing: {e}"));
+	}
+
+	let file_hash = hasher.finalize();
 	let file_hash_string: String = hex::encode(&file_hash);
 
 	Ok(file_hash_string)
@@ -727,7 +734,7 @@ mod tests {
 		let mut data = Vec::new();
 		file.read_to_end(&mut data)
 			.expect("Failed to read temp file");
-		let hash_bytes = packet::compute_sha256_hash(&data);
+		let hash_bytes = Sha256::digest(&data);
 		let hash_hex = hex::encode(hash_bytes);
 
 		let stored_path = &read_result
@@ -891,7 +898,7 @@ mod tests {
 		let mut data = Vec::new();
 		file.read_to_end(&mut data)
 			.expect("Failed to read temp file");
-		let hash_bytes = packet::compute_sha256_hash(&data);
+		let hash_bytes = Sha256::digest(&data);
 		let hash_hex = hex::encode(hash_bytes);
 
 		if let Err(e) = get_file_from_catalog(&hash_hex) {

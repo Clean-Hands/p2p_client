@@ -6,7 +6,6 @@
 use std::mem;
 
 use byteorder::{BigEndian, ByteOrder};
-use sha2::{Digest, Sha256};
 
 pub const PACKET_SIZE: usize = 1024 * 16; // 16KB
 
@@ -19,13 +18,6 @@ pub const PACKET_SIZE: usize = 1024 * 16; // 16KB
 pub struct Packet {
 	pub data_length: u16,
 	pub data:        Vec<u8>, // up to PACKET_SIZE-2 bytes
-}
-
-
-
-/// Given a vector of bytes, compute and return the sha256 hash
-pub fn compute_sha256_hash(data: &Vec<u8>) -> Vec<u8> {
-	return Sha256::digest(data).to_vec();
 }
 
 

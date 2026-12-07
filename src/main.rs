@@ -205,10 +205,11 @@ mod tests {
 	};
 
 	use serial_test::serial;
+	use sha2::{Digest, Sha256};
 	use tempfile::NamedTempFile;
 	use tokio::runtime::Runtime;
 
-	use crate::{listener, packet::compute_sha256_hash, requester};
+	use crate::{listener, requester};
 
 	/// create a temp file for testing
 	fn create_large_file(size_in_mb: usize) -> NamedTempFile {
@@ -250,7 +251,7 @@ mod tests {
 		// initialize file
 		let dummy_file = create_large_file(10);
 		let bytes = fs::read(dummy_file.path()).unwrap();
-		let file_hash = compute_sha256_hash(&bytes);
+		let file_hash = Sha256::digest(&bytes);
 
 		if let Err(e) = listener::add_file_to_catalog(&dummy_file.path().display().to_string()) {
 			panic!("Error adding file to catalog: {e}");
@@ -281,7 +282,7 @@ mod tests {
 			.into_owned();
 		let file_path = PathBuf::from(".").join(&file_name);
 		let data = fs::read(&file_path).expect("Failed to read file");
-		let computed_hash = compute_sha256_hash(&data);
+		let computed_hash = Sha256::digest(&data);
 
 		assert_eq!(computed_hash, file_hash);
 
