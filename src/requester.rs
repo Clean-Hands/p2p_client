@@ -22,6 +22,7 @@ use aes_gcm::{
 use directories::ProjectDirs;
 use hex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use size::Size;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 
@@ -587,6 +588,7 @@ fn save_incoming_file(
 	let mut last_update = Instant::now();
 	let update_interval = Duration::from_millis(UPDATE_DELAY_MS);
 	let mut bytes_per_sec: u64 = 0;
+	let mut hasher = Sha256::new();
 	loop {
 		let mut buffer = [0u8; packet::PACKET_SIZE + encryption::AES256GCM_VER_TAG_SIZE];
 		match stream.read_exact(&mut buffer) {
@@ -606,11 +608,7 @@ fn save_incoming_file(
 				// what is going on when the program says 100% but is still working
 				println!("Verifying file hash...");
 
-				let hash_bytes = match file_rw::read_file_bytes(&save_path) {
-					Ok(b) => b,
-					Err(e) => return Err(e),
-				};
-				let computed_file_hash = packet::compute_sha256_hash(&hash_bytes);
+				let computed_file_hash = hasher.finalize().to_vec();
 
 				// computed file hash is raw bytes but hash is hexadecimal, so convert hash to raw bytes to match
 				let expected_hash = match hex::decode(hash) {
@@ -653,6 +651,7 @@ fn save_incoming_file(
 		if let Err(e) = file.write_all(&received_packet.data) {
 			return Err(format!("Failed to write byte to file: {e}"));
 		}
+		hasher.update(&received_packet.data);
 
 		bytes_per_sec += data_bytes_delta;
 
