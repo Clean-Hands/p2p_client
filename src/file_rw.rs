@@ -10,27 +10,6 @@ use std::{
 
 
 
-/// Return a `Vec<u8>` filled with ALL of the bytes of the passed file name
-///
-/// If you don't want to read in all of the bytes at once, consider using `open_iterable_file()`
-///
-/// ## Example
-///
-/// ```rust
-/// let bytes = match read_file_bytes(&String::from("test.txt")) {
-/// 	Ok(b) => b,
-/// 	Err(e) => eprintln!("{e}"),
-/// };
-/// ```
-pub fn read_file_bytes(file_path: &PathBuf) -> Result<Vec<u8>, String> {
-	match fs::read(file_path) {
-		Ok(d) => Ok(d),
-		Err(e) => Err(format!("Unable to read in file: {e}")),
-	}
-}
-
-
-
 /// Writes all passed bytes to the passed file, and closes the file
 ///
 /// If you want to write bytes in multiple bursts, consider using `open_writable_file()`
@@ -114,9 +93,9 @@ mod tests {
 			panic!("{e}")
 		}
 
-		let actual_data = read_file_bytes(&test_file_name);
+		let actual_data = fs::read(&test_file_name).expect("Failed to read file");
 
-		assert_eq!(actual_data, Ok(expected_data));
+		assert_eq!(actual_data, expected_data);
 
 		// cleanup
 		fs::remove_file(test_file_name).expect("Failed to remove file");
@@ -141,7 +120,7 @@ mod tests {
 		file.write_all(&to_write2)
 			.expect("Failed to write to file");
 
-		let actual_data = match read_file_bytes(&test_file_name) {
+		let actual_data = match fs::read(&test_file_name) {
 			Ok(b) => b,
 			Err(e) => panic!("{e}"),
 		};
@@ -149,14 +128,6 @@ mod tests {
 		assert_eq!(actual_data, expected_data);
 
 		fs::remove_file(test_file_name).expect("Failed to remove file");
-	}
-
-	#[test]
-	fn test_read_from_nonexistent_file() {
-		let nonexistent_file = PathBuf::from("i_dont_exist.txt");
-		if let Ok(d) = read_file_bytes(&nonexistent_file) {
-			panic!("Was able to read data from nonexistent file: {:?}", d);
-		};
 	}
 
 	#[test]
