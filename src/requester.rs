@@ -674,6 +674,7 @@ fn save_incoming_file(
 				match dl_prog.clone() {
 					Some(p) => {
 						let mut prog = p.lock().unwrap();
+						prog.bytes_done = prog.total_bytes;
 						prog.status = DownloadStatus::Verifying;
 					},
 					None => (),
