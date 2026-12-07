@@ -10,6 +10,7 @@ use std::{
 	io::{self, ErrorKind, Read, Write},
 	net::{IpAddr, SocketAddr, TcpStream},
 	path::PathBuf,
+	sync::{Arc, Mutex},
 	thread::sleep,
 	time::{Duration, Instant},
 };
@@ -42,6 +43,50 @@ const BAR_WIDTH: usize = 50;
 const UPDATE_DELAY_MS: u64 = 100;
 
 const PING_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub enum DownloadStatus {
+	Connecting,
+	Downloading,
+	Verifying,
+	Done,
+	Failed(String),
+}
+
+pub struct DownloadProgress {
+	pub file_name:     String,
+	pub bytes_done:    u64,
+	pub total_bytes:   u64,
+	pub bytes_per_sec: u64,
+	pub status:        DownloadStatus,
+}
+
+impl DownloadProgress {
+	pub fn new() -> Self {
+		DownloadProgress {
+			file_name:     String::new(),
+			bytes_done:    0,
+			total_bytes:   0,
+			bytes_per_sec: 0,
+			status:        DownloadStatus::Connecting,
+		}
+	}
+}
+
+pub type ProgressHandle = Arc<Mutex<DownloadProgress>>;
+
+
+
+/// Diseminates the error message to GUI front-end and terminal
+fn display_err(dl_prog: Option<ProgressHandle>, msg: String) -> () {
+	match dl_prog {
+		Some(p) => {
+			let mut prog = p.lock().unwrap();
+			prog.status = DownloadStatus::Failed(msg.clone());
+		},
+		None => (),
+	}
+	eprintln!("{msg}");
+}
 
 
 
@@ -533,12 +578,29 @@ fn await_file_metadata(
 
 
 
-/// Prints a download progress bar to stdout
-fn print_loading_bar(bytes_sent: u64, total_bytes: u64, bytes_per_sec: u64, tick: usize) {
-	let percent: f64 = bytes_sent as f64 / total_bytes as f64;
+/// Prints a download progress bar to stdout, updates GUI DownloadProgress
+fn update_loading_bar(
+	bytes_done: u64,
+	total_bytes: u64,
+	bytes_per_sec: u64,
+	tick: usize,
+	dl_prog: Option<ProgressHandle>,
+) {
+	let percent: f64 = bytes_done as f64 / total_bytes as f64;
 	let filled = ((percent * BAR_WIDTH as f64).round() as usize).clamp(0, BAR_WIDTH);
 	let empty = BAR_WIDTH - filled;
 	let spinner = SPINNER[tick % SPINNER.len()];
+
+	match dl_prog {
+		Some(p) => {
+			let mut prog = p.lock().unwrap();
+			prog.bytes_done = bytes_done;
+			prog.total_bytes = total_bytes;
+			prog.bytes_per_sec = bytes_per_sec;
+			prog.status = DownloadStatus::Downloading;
+		},
+		None => (),
+	}
 
 	let progress_bar = format!("[{}{}]", "=".repeat(filled), " ".repeat(empty));
 
@@ -548,7 +610,7 @@ fn print_loading_bar(bytes_sent: u64, total_bytes: u64, bytes_per_sec: u64, tick
 		Size::from_bytes(bytes_per_sec).to_string(),
 		progress_bar,
 		(percent * 100.0).clamp(0.0, 100.0),
-		Size::from_bytes(bytes_sent).to_string(),
+		Size::from_bytes(bytes_done).to_string(),
 		Size::from_bytes(total_bytes)
 	);
 
@@ -564,6 +626,7 @@ fn save_incoming_file(
 	mut stream: TcpStream,
 	mut save_path: PathBuf,
 	hash: &String,
+	dl_prog: Option<ProgressHandle>,
 ) -> Result<(), String> {
 	let file_metadata = match await_file_metadata(&cipher, nonce, &stream) {
 		Ok(output) => output,
@@ -572,6 +635,17 @@ fn save_incoming_file(
 
 	let file_name = file_metadata.0;
 	let file_size = file_metadata.1;
+
+	match dl_prog.clone() {
+		Some(p) => {
+			let mut prog = p.lock().unwrap();
+			prog.file_name = file_name.clone();
+			prog.total_bytes = file_size;
+			prog.status = DownloadStatus::Downloading;
+		},
+		None => (),
+	}
+
 
 	// read file
 	save_path.push(&file_name);
@@ -596,6 +670,14 @@ fn save_incoming_file(
 			Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
 				// End connection
 				println!("\r✓ [{}] 100.0% {}", "=".repeat(BAR_WIDTH), " ".repeat(35));
+
+				match dl_prog.clone() {
+					Some(p) => {
+						let mut prog = p.lock().unwrap();
+						prog.status = DownloadStatus::Verifying;
+					},
+					None => (),
+				}
 
 				// verify file hash is correct
 				if let Err(e) = file.sync_all() {
@@ -628,6 +710,14 @@ fn save_incoming_file(
 					println!("Successfully downloaded \"{file_name}\"");
 				}
 
+				match dl_prog.clone() {
+					Some(p) => {
+						let mut prog = p.lock().unwrap();
+						prog.status = DownloadStatus::Done;
+					},
+					None => (),
+				}
+
 				return Ok(());
 			},
 			Err(e) => return Err(format!("Failed to read from stream: {e}")),
@@ -658,7 +748,13 @@ fn save_incoming_file(
 		// update loading bar if UPDATE_DELAY_MS has elapsed
 		if last_update.elapsed() >= update_interval {
 			bytes_per_sec *= 1000 / UPDATE_DELAY_MS;
-			print_loading_bar(curr_bytes_read, file_size, bytes_per_sec, tick);
+			update_loading_bar(
+				curr_bytes_read,
+				file_size,
+				bytes_per_sec,
+				tick,
+				dl_prog.clone(),
+			);
 			tick += 1;
 			bytes_per_sec = 0;
 			last_update = Instant::now();
@@ -747,12 +843,17 @@ fn resolve_tilde(path: PathBuf) -> Result<PathBuf, String> {
 /// requester::request_file(peer, hash, file_path);
 /// );
 /// ```
-pub async fn request_file(peer: String, hash: String, file_path: PathBuf) {
+pub async fn request_file(
+	peer: String,
+	hash: String,
+	file_path: PathBuf,
+	dl_prog: Option<ProgressHandle>,
+) {
 	// replace a ~ with the HOME path if necessary
 	let file_path = match resolve_tilde(file_path) {
 		Ok(p) => p,
 		Err(e) => {
-			eprintln!("Failed to remove ~ from file path: {e}");
+			display_err(dl_prog, format!("Failed to remove ~ from file path: {e}"));
 			return;
 		},
 	};
@@ -761,17 +862,25 @@ pub async fn request_file(peer: String, hash: String, file_path: PathBuf) {
 	let addr = match resolve_peer(&peer) {
 		Ok(a) => a,
 		Err(e) => {
-			eprintln!("{e}");
+			display_err(dl_prog, e);
 			return;
 		},
 	};
+
+	match dl_prog.clone() {
+		Some(p) => {
+			let mut prog = p.lock().unwrap();
+			prog.status = DownloadStatus::Connecting;
+		},
+		None => (),
+	}
 
 	let mut stream = connect_stream(&addr);
 
 	let cipher = match perform_dh_handshake(&stream) {
 		Ok(c) => c,
 		Err(e) => {
-			eprintln!("Diffie-Hellman handshake failed: {e}");
+			display_err(dl_prog, format!("Diffie-Hellman handshake failed: {e}"));
 			return;
 		},
 	};
@@ -782,7 +891,11 @@ pub async fn request_file(peer: String, hash: String, file_path: PathBuf) {
 	if let Err(e) =
 		encryption::send_to_connection(&mut stream, &mut nonce, &cipher, req_catalog_packet)
 	{
-		eprintln!("Failed to send request for sender catalog {e}");
+		eprintln!();
+		display_err(
+			dl_prog,
+			format!("Failed to send request for sender catalog {e}"),
+		);
 		return;
 	}
 
@@ -792,13 +905,21 @@ pub async fn request_file(peer: String, hash: String, file_path: PathBuf) {
 	if let Err(e) =
 		encryption::send_to_connection(&mut stream, &mut nonce, &cipher, file_hash_packet)
 	{
-		eprintln!("{e}");
+		display_err(dl_prog, e);
 		return;
 	}
 
 	// start receiving file packets, saving it in the directory file_path
-	if let Err(e) = save_incoming_file(&cipher, &mut nonce, stream, file_path.clone(), &hash) {
-		eprintln!("{e}");
+	// let dl_prog = dl_prog.unwrap_or(DownloadProgress)
+	if let Err(e) = save_incoming_file(
+		&cipher,
+		&mut nonce,
+		stream,
+		file_path.clone(),
+		&hash,
+		dl_prog.clone(),
+	) {
+		display_err(dl_prog, e);
 	}
 }
 

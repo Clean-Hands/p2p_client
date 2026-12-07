@@ -95,8 +95,13 @@ async fn main() {
 				file_hash,
 				save_path,
 			} => {
-				requester::request_file(peer, file_hash, save_path.unwrap_or(PathBuf::from(".")))
-					.await;
+				requester::request_file(
+					peer,
+					file_hash,
+					save_path.unwrap_or(PathBuf::from(".")),
+					None,
+				)
+				.await;
 			},
 			RequestCommand::Catalog { peer } => match requester::request_catalog(&peer) {
 				Ok(result) => {
@@ -271,6 +276,7 @@ mod tests {
 			address,
 			rq_file_hash.clone(),
 			PathBuf::from("."),
+			None,
 		));
 
 		// validate the received file
